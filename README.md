@@ -414,7 +414,7 @@ Files:
 | File | Contents |
 |---|---|
 | `config.toml` | Commented configuration, written on first start. Restart the daemon after editing it. |
-| `token` | Local API token for the CLI and TUI. On POSIX it is mode 0600; on Windows it is protected by your user profile's permissions. It is never logged. |
+| `token` | Local API token for the CLI and TUI. On POSIX it is mode 0600; on Windows it is protected by your user profile's permissions. It is never logged, and it is only sent after the server on the daemon's port proves it knows it (so another program on that port cannot collect it). |
 | `portregistry.sqlite3` | The database (WAL mode). |
 | `machine_id` | The persistent machine UUID: random, with no hardware identifiers. |
 | `secret_key` | Django secret key. |
