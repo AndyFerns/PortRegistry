@@ -7,6 +7,7 @@ daemon is the single source of truth.
 from __future__ import annotations
 
 import json
+import time
 from collections.abc import AsyncIterator, Iterable, Iterator
 from dataclasses import dataclass
 from typing import Any
@@ -14,12 +15,18 @@ from typing import Any
 import httpx
 
 from portregistry.config import Config, load_config, read_token
+from portregistry.core.daemon_proof import PROOF_PATH, new_challenge, proof_matches
 from portregistry.daemon.lock import read_state, state_process_alive
-from portregistry.exceptions import ApiError, DaemonNotRunningError
+from portregistry.exceptions import ApiError, DaemonIdentityError, DaemonNotRunningError
 from portregistry.paths import AppPaths, get_paths
 
 API_PREFIX = "/api/v1"
 USER_AGENT = "portregistry-client"
+#: How long a successful daemon proof is trusted before it is checked again.
+#: Connection failures also force a new check (the daemon may have restarted).
+PROOF_TTL_SECONDS = 10.0
+PROOF_TIMEOUT = 5.0
+_CONNECTION_ERRORS = (httpx.ConnectError, httpx.ConnectTimeout, httpx.RemoteProtocolError)
 
 
 @dataclass(frozen=True)
@@ -95,14 +102,97 @@ def control_headers(client_name: str) -> dict[str, str]:
     }
 
 
-def _headers(token: str | None) -> dict[str, str]:
-    headers = {"User-Agent": USER_AGENT, "Accept": "application/json"}
-    if token:
-        headers["Authorization"] = f"Bearer {token}"
-    return headers
+def _headers() -> dict[str, str]:
+    # The token is deliberately NOT a default header: it is added per request,
+    # only after the server has proved it is the daemon (see _ProofState).
+    return {"User-Agent": USER_AGENT, "Accept": "application/json"}
+
+
+def _unverified(base_url: str, reason: str) -> DaemonIdentityError:
+    return DaemonIdentityError(
+        f"Something is answering at {base_url}, but it could not prove that it is your "
+        f"PortRegistry daemon ({reason}), so the API token was not sent. Another program may "
+        "be using the daemon's port; check with `portregistry doctor`. If you just upgraded "
+        "PortRegistry, restart the daemon: `portregistry daemon stop --force`, then "
+        "`portregistry daemon start`.",
+        details={"url": base_url, "reason": reason},
+    )
+
+
+def _check_proof(response: httpx.Response, token: str, challenge: str, base_url: str) -> None:
+    if response.status_code != 200:
+        raise _unverified(base_url, f"HTTP {response.status_code} from the proof endpoint")
+    try:
+        payload = response.json()
+    except ValueError as exc:
+        raise _unverified(base_url, "the proof response was not JSON") from exc
+    proof = payload.get("proof") if isinstance(payload, dict) else None
+    if not proof_matches(token, challenge, proof):
+        raise _unverified(base_url, "wrong proof")
+
+
+class _ProofState:
+    """Tracks whether (and how recently) the server proved it knows the token."""
+
+    def __init__(self, token: str | None, enabled: bool) -> None:
+        self.token = token
+        self.enabled = enabled and bool(token)
+        self._verified_at: float | None = None
+
+    @property
+    def needed(self) -> bool:
+        if not self.enabled:
+            return False
+        return self._verified_at is None or (
+            time.monotonic() - self._verified_at > PROOF_TTL_SECONDS
+        )
+
+    def mark_verified(self) -> None:
+        self._verified_at = time.monotonic()
+
+    def reset(self) -> None:
+        self._verified_at = None
+
+    def auth_header(self) -> dict[str, str]:
+        return {"Authorization": f"Bearer {self.token}"} if self.token else {}
+
+
+def verify_daemon(
+    base_url: str,
+    token: str,
+    *,
+    timeout: float = PROOF_TIMEOUT,
+    transport: httpx.BaseTransport | None = None,
+) -> None:
+    """Raise unless the server at ``base_url`` proves it knows ``token``.
+
+    Sends no credentials. Raises :class:`DaemonNotRunningError` when nothing
+    answers and :class:`DaemonIdentityError` when the answer is wrong.
+    """
+    with httpx.Client(
+        base_url=base_url.rstrip("/"), headers=_headers(), timeout=timeout, transport=transport
+    ) as http:
+        _prove_sync(http, base_url.rstrip("/"), token)
+
+
+def _prove_sync(http: httpx.Client, base_url: str, token: str) -> None:
+    challenge = new_challenge()
+    try:
+        response = http.post(PROOF_PATH, json={"challenge": challenge}, timeout=PROOF_TIMEOUT)
+    except _CONNECTION_ERRORS as exc:
+        raise _not_running(base_url) from exc
+    except httpx.TimeoutException as exc:
+        raise ApiError(0, "timeout", f"Request to the daemon timed out: {exc}") from exc
+    _check_proof(response, token, challenge, base_url)
 
 
 class ApiClient:
+    """Sync API client.
+
+    With ``verify_daemon=True`` (the default for :meth:`from_environment`), the
+    token is only sent after the server proves it is the daemon.
+    """
+
     def __init__(
         self,
         base_url: str,
@@ -110,16 +200,26 @@ class ApiClient:
         *,
         timeout: float = 15.0,
         transport: httpx.BaseTransport | None = None,
+        verify_daemon: bool = False,
     ) -> None:
         self.base_url = base_url.rstrip("/")
+        self._proof = _ProofState(token, verify_daemon)
         self._client = httpx.Client(
-            base_url=self.base_url, timeout=timeout, headers=_headers(token), transport=transport
+            base_url=self.base_url, timeout=timeout, headers=_headers(), transport=transport
         )
 
     @classmethod
     def from_environment(cls, **kwargs: Any) -> ApiClient:
         settings = resolve_settings()
+        kwargs.setdefault("verify_daemon", True)
         return cls(settings.base_url, settings.token, **kwargs)
+
+    def _auth(self) -> dict[str, str]:
+        if self._proof.needed:
+            assert self._proof.token is not None
+            _prove_sync(self._client, self.base_url, self._proof.token)
+            self._proof.mark_verified()
+        return self._proof.auth_header()
 
     def close(self) -> None:
         self._client.close()
@@ -142,16 +242,18 @@ class ApiClient:
     ) -> Any:
         url = path if path.startswith("/") else f"{API_PREFIX}/{path}"
         clean_params = {k: v for k, v in (params or {}).items() if v is not None and v != ""}
+        merged = {**self._auth(), **(headers or {})}
         try:
             response = self._client.request(
                 method,
                 url,
                 params=clean_params,
                 json=json_body,
-                headers=headers,
+                headers=merged,
                 **_timeout(timeout),
             )
-        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.RemoteProtocolError) as exc:
+        except _CONNECTION_ERRORS as exc:
+            self._proof.reset()
             raise _not_running(self.base_url) from exc
         except httpx.TimeoutException as exc:
             raise ApiError(0, "timeout", f"Request to the daemon timed out: {exc}") from exc
@@ -211,7 +313,7 @@ class ApiClient:
         url = f"{API_PREFIX}/events/stream/"
         try:
             with self._client.stream(
-                "GET", url, timeout=httpx.Timeout(10.0, read=read_timeout)
+                "GET", url, headers=self._auth(), timeout=httpx.Timeout(10.0, read=read_timeout)
             ) as response:
                 if response.status_code >= 400:
                     response.read()
@@ -219,6 +321,9 @@ class ApiClient:
                 yield from parse_sse_lines(response.iter_lines())
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
             raise _not_running(self.base_url) from exc
+        finally:
+            # The stream ends when the daemon stops: prove it again on reconnect.
+            self._proof.reset()
 
 
 def parse_sse_lines(lines: Iterable[str]) -> Iterator[tuple[str, dict[str, Any]]]:
@@ -243,6 +348,8 @@ def parse_sse_lines(lines: Iterable[str]) -> Iterator[tuple[str, dict[str, Any]]
 
 
 class AsyncApiClient:
+    """Async API client; same token-proof rules as :class:`ApiClient`."""
+
     def __init__(
         self,
         base_url: str,
@@ -250,18 +357,35 @@ class AsyncApiClient:
         *,
         timeout: float = 15.0,
         transport: httpx.AsyncBaseTransport | None = None,
+        verify_daemon: bool = False,
     ) -> None:
         self.base_url = base_url.rstrip("/")
-        self._token = token
-        self._transport = transport
+        self._proof = _ProofState(token, verify_daemon)
         self._client = httpx.AsyncClient(
-            base_url=self.base_url, timeout=timeout, headers=_headers(token), transport=transport
+            base_url=self.base_url, timeout=timeout, headers=_headers(), transport=transport
         )
 
     @classmethod
     def from_environment(cls, **kwargs: Any) -> AsyncApiClient:
         settings = resolve_settings()
+        kwargs.setdefault("verify_daemon", True)
         return cls(settings.base_url, settings.token, **kwargs)
+
+    async def _auth(self) -> dict[str, str]:
+        if self._proof.needed:
+            assert self._proof.token is not None
+            challenge = new_challenge()
+            try:
+                response = await self._client.post(
+                    PROOF_PATH, json={"challenge": challenge}, timeout=PROOF_TIMEOUT
+                )
+            except _CONNECTION_ERRORS as exc:
+                raise _not_running(self.base_url) from exc
+            except httpx.TimeoutException as exc:
+                raise ApiError(0, "timeout", f"Request to the daemon timed out: {exc}") from exc
+            _check_proof(response, self._proof.token, challenge, self.base_url)
+            self._proof.mark_verified()
+        return self._proof.auth_header()
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -278,16 +402,18 @@ class AsyncApiClient:
     ) -> Any:
         url = path if path.startswith("/") else f"{API_PREFIX}/{path}"
         clean_params = {k: v for k, v in (params or {}).items() if v is not None and v != ""}
+        merged = {**(await self._auth()), **(headers or {})}
         try:
             response = await self._client.request(
                 method,
                 url,
                 params=clean_params,
                 json=json_body,
-                headers=headers,
+                headers=merged,
                 **_timeout(timeout),
             )
-        except (httpx.ConnectError, httpx.ConnectTimeout, httpx.RemoteProtocolError) as exc:
+        except _CONNECTION_ERRORS as exc:
+            self._proof.reset()
             raise _not_running(self.base_url) from exc
         except httpx.TimeoutException as exc:
             raise ApiError(0, "timeout", f"Request to the daemon timed out: {exc}") from exc
@@ -331,7 +457,7 @@ class AsyncApiClient:
         url = f"{API_PREFIX}/events/stream/"
         try:
             async with self._client.stream(
-                "GET", url, timeout=httpx.Timeout(10.0, read=60.0)
+                "GET", url, headers=await self._auth(), timeout=httpx.Timeout(10.0, read=60.0)
             ) as response:
                 if response.status_code >= 400:
                     await response.aread()
@@ -355,3 +481,6 @@ class AsyncApiClient:
                         data_lines.append(line[5:].strip())
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
             raise _not_running(self.base_url) from exc
+        finally:
+            # The stream ends when the daemon stops: prove it again on reconnect.
+            self._proof.reset()

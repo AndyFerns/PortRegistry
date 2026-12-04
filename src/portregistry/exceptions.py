@@ -33,6 +33,12 @@ class DaemonNotRunningError(PortRegistryError):
     code = "daemon_not_running"
 
 
+class DaemonIdentityError(PortRegistryError):
+    """Something answered on the daemon's address but could not prove it is the daemon."""
+
+    code = "daemon_unverified"
+
+
 class LockError(PortRegistryError):
     code = "lock_error"
 
