@@ -15,7 +15,7 @@ It has three interfaces, all backed by one local daemon:
 - a **Textual TUI** (works over SSH),
 - a **Typer CLI**.
 
-> Status: v0.2.0 (usability release on top of the first implementation pass). See [Known limitations](#known-limitations) for what has and has not been verified.
+> Status: v0.2.1 (security fix on top of the v0.2.0 usability release). See [Known limitations](https://github.com/AndyFerns/PortRegistry#known-limitations) for what has and has not been verified, and the [changelog](https://github.com/AndyFerns/PortRegistry/blob/master/CHANGELOG.md) for what changed.
 
 ---
 
@@ -676,6 +676,6 @@ CI is defined in `.github/workflows/ci.yml`. It runs lint and type checks, tests
 
 ## Contributing, security and licence
 
-- Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
-- Please report security problems privately, as described in [SECURITY.md](SECURITY.md).
-- PortRegistry is licensed under the [Apache License 2.0](LICENSE).
+- Contributions are welcome: see [CONTRIBUTING.md](https://github.com/AndyFerns/PortRegistry/blob/master/CONTRIBUTING.md) and the [Code of Conduct](https://github.com/AndyFerns/PortRegistry/blob/master/CODE_OF_CONDUCT.md).
+- Please report security problems privately, as described in [SECURITY.md](https://github.com/AndyFerns/PortRegistry/blob/master/SECURITY.md).
+- PortRegistry is licensed under the [Apache License 2.0](https://github.com/AndyFerns/PortRegistry/blob/master/LICENSE).
