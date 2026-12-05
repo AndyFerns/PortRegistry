@@ -17,6 +17,7 @@ from rest_framework.views import APIView
 
 from portregistry import __version__
 from portregistry.core.application import get_application, has_application
+from portregistry.core.daemon_proof import compute_proof, valid_challenge
 from portregistry.django_app.api import serializers as ser
 from portregistry.django_app.api.pagination import Pagination
 from portregistry.django_app.models import (
@@ -99,6 +100,43 @@ class HealthView(APIView):
             status = "stopping"
         return Response(
             {"status": status, "service": "portregistry", "version": __version__, "api": "v1"}
+        )
+
+
+class DaemonProofView(APIView):
+    """Prove this server knows the API token, without revealing it.
+
+    Unauthenticated on purpose: clients call it *before* sending the token, so
+    that an impostor on the daemon's port never receives it. See
+    :mod:`portregistry.core.daemon_proof`.
+    """
+
+    authentication_classes: list[Any] = []
+    permission_classes = [AllowAny]
+
+    def post(self, request: Request) -> Response:
+        challenge = body(request).get("challenge")
+        if not valid_challenge(challenge):
+            raise ValidationError(
+                "Invalid challenge.",
+                {"challenge": ["Must be 16-128 URL-safe base64 characters."]},
+            )
+        if not has_application() or not get_application().token:
+            return Response(
+                {
+                    "error": {
+                        "code": "unavailable",
+                        "message": "Daemon not initialised.",
+                        "details": {},
+                    }
+                },
+                status=503,
+            )
+        return Response(
+            {
+                "service": "portregistry",
+                "proof": compute_proof(get_application().token, str(challenge)),
+            }
         )
 
 

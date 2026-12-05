@@ -43,7 +43,7 @@ body:
     attributes:
       label: PortRegistry version
       description: Output of `portregistry version`.
-      placeholder: "0.2.0"
+      placeholder: "0.2.1"
     validations:
       required: true
   - type: dropdown

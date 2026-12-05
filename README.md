@@ -15,7 +15,7 @@ It has three interfaces, all backed by one local daemon:
 - a **Textual TUI** (works over SSH),
 - a **Typer CLI**.
 
-> Status: v0.2.0 (usability release on top of the first implementation pass). See [Known limitations](#known-limitations) for what has and has not been verified.
+> Status: v0.2.1 (security fix on top of the v0.2.0 usability release). See [Known limitations](https://github.com/AndyFerns/PortRegistry#known-limitations) for what has and has not been verified, and the [changelog](https://github.com/AndyFerns/PortRegistry/blob/master/CHANGELOG.md) for what changed.
 
 ---
 
@@ -414,7 +414,7 @@ Files:
 | File | Contents |
 |---|---|
 | `config.toml` | Commented configuration, written on first start. Restart the daemon after editing it. |
-| `token` | Local API token for the CLI and TUI. On POSIX it is mode 0600; on Windows it is protected by your user profile's permissions. It is never logged. |
+| `token` | Local API token for the CLI and TUI. On POSIX it is mode 0600; on Windows it is protected by your user profile's permissions. It is never logged, and it is only sent after the server on the daemon's port proves it knows it (so another program on that port cannot collect it). |
 | `portregistry.sqlite3` | The database (WAL mode). |
 | `machine_id` | The persistent machine UUID: random, with no hardware identifiers. |
 | `secret_key` | Django secret key. |
@@ -676,6 +676,6 @@ CI is defined in `.github/workflows/ci.yml`. It runs lint and type checks, tests
 
 ## Contributing, security and licence
 
-- Contributions are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md) and the [Code of Conduct](CODE_OF_CONDUCT.md).
-- Please report security problems privately, as described in [SECURITY.md](SECURITY.md).
-- PortRegistry is licensed under the [Apache License 2.0](LICENSE).
+- Contributions are welcome: see [CONTRIBUTING.md](https://github.com/AndyFerns/PortRegistry/blob/master/CONTRIBUTING.md) and the [Code of Conduct](https://github.com/AndyFerns/PortRegistry/blob/master/CODE_OF_CONDUCT.md).
+- Please report security problems privately, as described in [SECURITY.md](https://github.com/AndyFerns/PortRegistry/blob/master/SECURITY.md).
+- PortRegistry is licensed under the [Apache License 2.0](https://github.com/AndyFerns/PortRegistry/blob/master/LICENSE).

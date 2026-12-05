@@ -6,7 +6,7 @@ Webhooks are opt-in (configured in ``config.toml``); secrets are never logged.
 
 Payload::
 
-    {"source": "portregistry", "version": "0.2.0", "event": "conflict.detected",
+    {"source": "portregistry", "version": "0.2.1", "event": "conflict.detected",
      "severity": "warning", "timestamp": "...", "machine": {"hostname": "...", "uuid": "..."},
      "data": {...}}
 

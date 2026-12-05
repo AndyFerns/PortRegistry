@@ -45,5 +45,6 @@ You can expect an acknowledgement within about 7 days. After that we will confir
 ## Design notes for researchers
 
 - The daemon listens on `127.0.0.1` by default, authenticates with a local token (or a one-time login link for the browser), and checks the `Host` header.
+- Clients never send the token to whatever answers on the daemon's port. They first send a random challenge to `POST /api/v1/auth/proof/` and only continue if the answer is the HMAC-SHA256 of that challenge keyed with the token, which only the real daemon can compute. The check is repeated every 10 seconds and after any connection error.
 - Stopping processes is **off by default** (`[control] enabled = false`). When on, it only acts on processes owned by the daemon's own user, never on protected processes, and always needs a two-step confirmation with a single-use code valid for 30 seconds. Every attempt, allowed or refused, is recorded in History.
 - See the "Stopping processes (opt-in)" and "Permissions and visibility" sections of the [README](README.md).

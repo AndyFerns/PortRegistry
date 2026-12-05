@@ -9,6 +9,7 @@ urlpatterns = [
     path("health/", views.HealthView.as_view(), name="api-health"),
     path("status/", views.StatusView.as_view(), name="api-status"),
     path("daemon/shutdown/", views.ShutdownView.as_view(), name="api-shutdown"),
+    path("auth/proof/", views.DaemonProofView.as_view(), name="api-auth-proof"),
     path("auth/gui-link/", views.GuiLinkView.as_view(), name="api-gui-link"),
     path("machines/", views.MachineListView.as_view(), name="api-machines"),
     path("machines/<str:machine_uuid>/", views.MachineDetailView.as_view(), name="api-machine"),

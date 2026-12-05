@@ -18,7 +18,9 @@ import psutil
 from portregistry.config import Config, load_config, read_token
 from portregistry.daemon.lock import read_state, state_process_alive
 from portregistry.exceptions import (
+    ApiError,
     DaemonAlreadyRunningError,
+    DaemonIdentityError,
     DaemonNotRunningError,
     PortRegistryError,
 )
@@ -184,17 +186,34 @@ def stop_daemon(
     state = read_state(paths.state_file)
     graceful = False
     token = read_token(paths)
-    try:
-        response = httpx.post(
-            f"{status['url']}/api/v1/daemon/shutdown/",
-            headers={"Authorization": f"Bearer {token}"} if token else {},
-            timeout=5,
-        )
-        graceful = response.status_code == 202
-    except httpx.HTTPError:
-        graceful = False
+    unverified: str | None = "no API token file" if not token else None
+    if token:
+        # Never send the token to a server that cannot prove it is the daemon.
+        from portregistry.client import verify_daemon
 
-    deadline = time.monotonic() + timeout
+        try:
+            verify_daemon(status["url"], token)
+        except (DaemonIdentityError, DaemonNotRunningError, ApiError) as exc:
+            unverified = exc.message
+    if unverified is None:
+        try:
+            response = httpx.post(
+                f"{status['url']}/api/v1/daemon/shutdown/",
+                headers={"Authorization": f"Bearer {token}"},
+                timeout=5,
+            )
+            graceful = response.status_code == 202
+        except httpx.HTTPError:
+            graceful = False
+    elif not force:
+        raise PortRegistryError(
+            f"Cannot ask the daemon (pid {pid}) to stop gracefully: {unverified}\n"
+            "Retry with --force to terminate the recorded daemon process.",
+            details={"pid": pid},
+        )
+
+    # Without a verified graceful request there is nothing to wait for.
+    deadline = time.monotonic() + (timeout if unverified is None else 0)
     while time.monotonic() < deadline:
         if not state_process_alive(state):
             return {"stopped": True, "graceful": graceful, "pid": pid, "forced": False}

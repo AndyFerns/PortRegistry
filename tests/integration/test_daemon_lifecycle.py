@@ -43,7 +43,8 @@ def isolated_home(tmp_path, monkeypatch):
 
 
 def client_for(status: dict) -> ApiClient:
-    return ApiClient(status["url"], read_token(get_paths()))
+    # verify_daemon=True: exercise the real proof endpoint end to end.
+    return ApiClient(status["url"], read_token(get_paths()), verify_daemon=True)
 
 
 def test_daemon_lifecycle_and_persistence(isolated_home):

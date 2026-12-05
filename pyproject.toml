@@ -70,7 +70,7 @@ path = "src/portregistry/__init__.py"
 packages = ["src/portregistry"]
 
 [tool.hatch.build.targets.sdist]
-include = ["src/portregistry", "tests", "README.md", "LICENSE", "pyproject.toml"]
+include = ["src/portregistry", "tests", "README.md", "CHANGELOG.md", "LICENSE", "pyproject.toml"]
 
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "portregistry.django_app.settings"
